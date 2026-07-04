@@ -1,6 +1,10 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "tasks": {
+    "start-dev": {
+      "persistent": true,
+      "cache": false
+    },
     "build": {
       "dependsOn": [
         "prebuild",
