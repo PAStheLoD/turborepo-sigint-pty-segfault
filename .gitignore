@@ -21,3 +21,8 @@ yarn-error.log*
 
 # Misc
 .DS_Store
+
+# ab_test.py accumulated results
+.abtest_state.json
+.abtest
+__pycache__
