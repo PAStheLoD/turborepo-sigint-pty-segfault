@@ -49,6 +49,11 @@ SRC_ITEMS = ["apps", "packages", "package.json", "turbo.json", ".npmrc"]
 PORTS = [9101, 9102]          # app-a, app-b
 N_EXPECT = len(PORTS)         # how many "listening on" lines == ready
 
+# The harness's own session. kill_session() must NEVER target this, or it would
+# SIGKILL our own shell/parent/self (a suicide we hit via a getsid race).
+SELF_SID = os.getsid(0)
+SELF_PID = os.getpid()
+
 
 # ----------------------------------------------------------------------------
 # environment prep: one isolated copy of the repo per turbo version
@@ -110,13 +115,20 @@ def installed_version(copy_dir):
 # cleanup helpers (pure python, no external tools)
 # ----------------------------------------------------------------------------
 def kill_session(sid):
-    """SIGKILL every process in session `sid` (turbo + its orphaned tasks)."""
-    if not sid:
+    """SIGKILL every process in session `sid` (turbo + its orphaned tasks).
+
+    Hard guard: refuse to act on our OWN session, and never signal our own pid.
+    A getsid() race once made `sid` the parent session and this killed the
+    harness's shell + parent + self.
+    """
+    if not sid or sid == SELF_SID:
         return
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
         pid = int(name)
+        if pid == SELF_PID:
+            continue
         try:
             if os.getsid(pid) == sid:
                 os.kill(pid, signal.SIGKILL)
@@ -156,11 +168,11 @@ def run_trial(copy_dir, settle=1.0, ready_timeout=25.0, exit_timeout=8.0):
         os.execv(bin_path, [bin_path, "run", "start-dev"])
         os._exit(127)
 
-    sid = None
-    try:
-        sid = os.getsid(pid)
-    except OSError:
-        pass
+    # pty.fork() ran setsid() in the child, so the child IS its own session
+    # leader and its session id == its pid. Use that directly: reading
+    # os.getsid(pid) here races the child's setsid() and can return the PARENT
+    # session, which kill_session() would then wipe out (killing this harness).
+    sid = pid
 
     buf = b""
     ready = False
@@ -281,8 +293,8 @@ def summarize(rec):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("versions", nargs="*", default=["2.9.18", "2.10.3"],
-                    help="two turbo versions to compare (default: 2.9.18 2.10.3)")
+    ap.add_argument("versions", nargs="*", default=["2.9.18", "2.10.4-canary.1"],
+                    help="two turbo versions to compare (default: 2.9.18 2.10.4-canary.1)")
     ap.add_argument("--min", type=int, default=8,
                     help="min trials per version before testing (default 8)")
     ap.add_argument("--max", type=int, default=200,
